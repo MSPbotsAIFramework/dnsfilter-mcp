@@ -109,3 +109,46 @@ class DNSFilterClient:
         if last_exc:
             raise DNSFilterError(0, f"{last_exc}") from last_exc
         raise DNSFilterError(0, "request failed with no response")
+
+    async def request(
+        self,
+        method: str,
+        path: str,
+        *,
+        params: dict[str, Any] | None = None,
+        json_body: Any = None,
+        headers: dict[str, str] | None = None,
+        **_unused: Any,
+    ) -> Any:
+        """Generic call for spec-generated tools. Reads retry on 429/5xx/network errors; writes only on 429."""
+        if not path.startswith("/"):
+            raise DNSFilterError(400, "Invalid path")
+        client = _get_http_client()
+        url = f"{BASE_URL}{path}"
+        hdrs = {**(headers or {}), "Authorization": self._api_key, "Accept": "application/json"}
+        clean_params = self._clean_params(params)
+        for attempt in range(_MAX_RETRIES + 1):
+            try:
+                resp = await client.request(
+                    method, url, headers=hdrs, params=clean_params,
+                    **({} if json_body is None else {"json": json_body}),
+                )
+            except httpx.RequestError as e:
+                if method == "GET" and attempt < _MAX_RETRIES:
+                    await asyncio.sleep(min(2**attempt, _MAX_BACKOFF_SECONDS))
+                    continue
+                raise DNSFilterError(0, f"{e or type(e).__name__} (url={url})") from e
+            if resp.status_code in _RETRYABLE_STATUS and attempt < _MAX_RETRIES and (
+                method == "GET" or resp.status_code == 429
+            ):
+                await asyncio.sleep(_retry_delay(resp, attempt))
+                continue
+            if resp.status_code >= 400:
+                raise DNSFilterError(resp.status_code, _extract_error(resp))
+            if resp.status_code == 204 or not resp.content:
+                return None
+            try:
+                return resp.json()
+            except ValueError:
+                return {"raw_response": resp.text}
+        raise DNSFilterError(0, "request failed with no response")
