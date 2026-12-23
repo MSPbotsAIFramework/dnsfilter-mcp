@@ -1,0 +1,71 @@
+"""A change is sent to DNSFilter once, and an unclear outcome is reported as such."""
+
+import json
+
+import httpx
+import pytest
+
+from dnsfilter_mcp import client as api
+from dnsfilter_mcp.errors import DNSFilterError
+
+WRITES = ["POST", "PATCH", "PUT", "DELETE"]
+SENT = [httpx.ReadTimeout, httpx.WriteTimeout, httpx.ReadError, httpx.WriteError, httpx.RemoteProtocolError]
+NOT_SENT = [httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout]
+
+
+@pytest.fixture
+def upstream(monkeypatch):
+    async def no_sleep(_):
+        return None
+
+    monkeypatch.setattr(api.asyncio, "sleep", no_sleep)
+    seen = []
+
+    def client(outcome):
+        def handler(request):
+            seen.append(request)
+            if isinstance(outcome, int):
+                return httpx.Response(outcome, json={"error": "vendor says no"}, headers={"Retry-After": "1"})
+            raise outcome("boom", request=request)
+
+        monkeypatch.setattr(api, "_http_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+        return api.DNSFilterClient("k")
+
+    client.seen = seen
+    return client
+
+
+async def failure(client, write):
+    with pytest.raises(DNSFilterError) as caught:
+        await client.request(write, "/v1/x", strict_write=write != "GET")
+    return json.loads(caught.value.to_envelope())["error"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", WRITES)
+@pytest.mark.parametrize("outcome", [302, 307, 500, 502, 503, 504, 408, *SENT])
+async def test_unclear_write_is_sent_once_and_says_so(upstream, outcome, write):
+    error = await failure(upstream(outcome), write)
+    assert len(upstream.seen) == 1
+    assert error["retryable"] is False
+    assert "may already have been carried out" in error["message"] and "do not run it again" in error["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("write", WRITES)
+@pytest.mark.parametrize("outcome", [400, 401, 403, 404, 409, 422, 429, *NOT_SENT])
+async def test_refused_or_never_sent_is_not_called_unclear(upstream, outcome, write):
+    error = await failure(upstream(outcome), write)
+    assert len(upstream.seen) == 1
+    assert error["retryable"] is (outcome == 429)  # a 429 was not carried out, so it may be sent again
+    assert "may already" not in error["message"]
+    if outcome == 429:
+        assert "Not carried out" in error["message"] and "send it again" in error["message"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", [429, 503, httpx.ReadTimeout])
+async def test_reads_are_still_retried(upstream, outcome):
+    error = await failure(upstream(outcome), "GET")
+    assert len(upstream.seen) == api._MAX_RETRIES + 1
+    assert error["retryable"] is True

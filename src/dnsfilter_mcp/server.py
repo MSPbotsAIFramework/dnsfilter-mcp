@@ -16,7 +16,7 @@ def get_client_from_context() -> DNSFilterClient | None:
     return DNSFilterClient(api_key)
 
 
-def create_mcp_server(settings: Settings) -> FastMCP:
+def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     """Build the FastMCP server instance and register all DNSFilter tools."""
     # DNS-rebinding protection is a browser-oriented safeguard that rejects
     # non-localhost Host headers with 421. Disable it so the server works
@@ -25,11 +25,10 @@ def create_mcp_server(settings: Settings) -> FastMCP:
         name="dnsfilter-mcp",
         instructions=(
             "DNSFilter is a DNS-layer content-filtering and threat-protection "
-            "vendor. This server gives read-only visibility into a DNSFilter "
+            "vendor. This server gives visibility into a DNSFilter "
             "account's organizations, networks, filtering policies, the "
-            "content-category taxonomy, and traffic/threat reporting — it "
-            "never changes a customer's live filtering policy (no "
-            "write/config-push tools exist here by design). Typical flow: "
+            "content-category taxonomy, and traffic/threat reporting. "
+            "Typical flow: "
             "dnsfilter_list_organizations to find an organization, "
             "dnsfilter_list_networks (optionally scoped to it) to find a "
             "network and its policy_id, dnsfilter_get_policy to read that "
@@ -52,5 +51,9 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     policies.register(mcp, client_factory)
     categories.register(mcp, client_factory)
     reports.register(mcp, client_factory)
+
+    from .tools import generated, generated_shape
+
+    generated.register(mcp, client_factory, check_grant=check_grant, shape=generated_shape.shape)
 
     return mcp
