@@ -42,6 +42,9 @@ async def test_tools_list_snapshot():
     mcp = create_mcp_server(Settings())
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
+    from dnsfilter_mcp.tools.generated_ops import OPS
+
+    assert not (names & {o["name"] for o in OPS}), "generated tools must be default-off"
     assert names == set(EXPECTED_TOOLS), f"unexpected tool set: {names}"
     assert len(names) <= 20  # SOP SS2.1 tool-budget guidance
 

@@ -3,6 +3,7 @@ import sys
 from .auth import GatewayTokenMiddleware
 from .server import create_mcp_server
 from .settings import get_settings
+from .tools import explicit
 
 
 def _build_http_app(mcp, settings):
@@ -28,7 +29,7 @@ def _build_http_app(mcp, settings):
 
 def main() -> None:
     settings = get_settings()
-    mcp = create_mcp_server(settings)
+    mcp = create_mcp_server(settings, check_grant=explicit.opened)
 
     import uvicorn
 

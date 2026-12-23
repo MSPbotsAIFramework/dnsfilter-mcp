@@ -16,7 +16,7 @@ def get_client_from_context() -> DNSFilterClient | None:
     return DNSFilterClient(api_key)
 
 
-def create_mcp_server(settings: Settings) -> FastMCP:
+def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     """Build the FastMCP server instance and register all DNSFilter tools."""
     # DNS-rebinding protection is a browser-oriented safeguard that rejects
     # non-localhost Host headers with 421. Disable it so the server works
@@ -52,5 +52,9 @@ def create_mcp_server(settings: Settings) -> FastMCP:
     policies.register(mcp, client_factory)
     categories.register(mcp, client_factory)
     reports.register(mcp, client_factory)
+
+    from .tools import generated
+
+    generated.register(mcp, client_factory, check_grant=check_grant)
 
     return mcp
