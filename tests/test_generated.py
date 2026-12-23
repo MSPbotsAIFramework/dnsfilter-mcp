@@ -354,3 +354,34 @@ async def test_paged_reads_withhold_secrets():
             200, json={"data": [{"id": 1, "attributes": {"secret_key": "S3CRET", "token": "TOK", "uninstall_pin": "1234", "name": "n"}}]}))
         out = _text(await app.call_tool(op["name"], _args(op)))
     assert "S3CRET" not in out and "TOK" not in out and "1234" not in out and '"name":"n"' in out
+
+
+def _html_transport(monkeypatch, method, path):
+    from dnsfilter_mcp import client as api
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, content=b"<html>login</html>", headers={"content-type": "text/html"})
+
+    monkeypatch.setattr(api, "_http_client", httpx.AsyncClient(transport=httpx.MockTransport(handler)))
+    return seen
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cls,method", [("write", "POST"), ("high_risk", "POST"), ("write", "PATCH"), ("high_risk", "DELETE")])
+async def test_a_change_answered_with_html_is_unknown(monkeypatch, cls, method):
+    op = _first(cls, method) if cls != "write" or method != "PATCH" else next(o for o in OPS if o["cls"] == "write" and o["method"] == "PATCH")
+    seen = _html_transport(monkeypatch, op["method"], _expected_path(op))
+    out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert len(seen) == 1
+    assert "may already have been carried out" in out and "raw_response" not in out
+    assert json.loads(out)["error"]["retryable"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_read_answered_with_html_is_unchanged(monkeypatch):
+    op = next(o for o in OPS if o["cls"] == "read" and o["method"] == "GET" and not any(p["loc"] == "path" for p in o["params"]))
+    _html_transport(monkeypatch, "GET", _expected_path(op))
+    out = _text(await _app().call_tool(op["name"], _args(op)))
+    assert "may already have been carried out" not in out
