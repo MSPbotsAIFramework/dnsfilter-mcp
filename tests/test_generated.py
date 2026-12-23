@@ -385,3 +385,40 @@ async def test_a_read_answered_with_html_is_unchanged(monkeypatch):
     _html_transport(monkeypatch, "GET", _expected_path(op))
     out = _text(await _app().call_tool(op["name"], _args(op)))
     assert "may already have been carried out" not in out
+
+
+class _RawStub:
+    """A client whose request() answers a bare {"raw_response": ...}, the shape a non-JSON 200 takes."""
+
+    def __init__(self):
+        self.calls = []
+
+    async def request(self, method, path, **kw):
+        self.calls.append((method, path))
+        return {"raw_response": "<html>login</html>"}
+
+
+async def _call_with_stub(op):
+    stub = _RawStub()
+    app = FastMCP("stub")
+    G.register(app, lambda: stub, check_grant=lambda n: True, served=("read", "restricted_read", "write", "high_risk"))
+    out = _text(await app.call_tool(op["name"], _args(op)))
+    return out, stub
+
+
+@pytest.mark.asyncio
+async def test_a_write_whose_client_returns_only_raw_response_is_unknown():
+    op = _first("write", "POST")
+    out, stub = await _call_with_stub(op)
+    assert len(stub.calls) == 1
+    env = json.loads(out)
+    assert env["error"]["code"] == "upstream_error"
+    assert env["error"]["retryable"] is False
+    assert "may already have been carried out" in out and "raw_response" not in out
+
+
+@pytest.mark.asyncio
+async def test_a_read_whose_client_returns_only_raw_response_keeps_it():
+    op = next(o for o in OPS if o["cls"] == "read" and o["method"] == "GET" and not any(p["loc"] == "path" for p in o["params"]))
+    out, _ = await _call_with_stub(op)
+    assert "raw_response" in out and "may already have been carried out" not in out
