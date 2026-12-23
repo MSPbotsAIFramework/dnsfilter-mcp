@@ -61,6 +61,27 @@ def _extract_error(resp: httpx.Response) -> str:
         return resp.text
 
 
+# A change that failed this way never reached DNSFilter; any other failure without an answer may have.
+_NOT_SENT = (httpx.ConnectError, httpx.ConnectTimeout, httpx.PoolTimeout)
+_RATE_LIMITED = "Not carried out: DNSFilter is rate limiting. Wait a moment, then send it again."
+
+
+def _write_error(status_code: int, *, sent: bool = True, detail: str = "") -> DNSFilterError:
+    """The error for a change that got no clear answer. It was sent once and must not be sent again blindly."""
+    if not sent:
+        return DNSFilterError(0, "Could not connect to DNSFilter. The request was not sent.", write=True, refused=True)
+    what = f"DNSFilter answered HTTP {status_code}" if status_code else "DNSFilter did not answer"
+    if detail:
+        what += f" ({detail[:300]})"
+    return DNSFilterError(
+        status_code,
+        f"Result unknown: {what}. The change may already have been carried out. "
+        "Check in DNSFilter first; do not run it again before that.",
+        write=True,
+        refused=False,
+    )
+
+
 class DNSFilterClient:
     def __init__(self, api_key: str):
         self._api_key = api_key
@@ -118,11 +139,18 @@ class DNSFilterClient:
         params: dict[str, Any] | None = None,
         json_body: Any = None,
         headers: dict[str, str] | None = None,
+        strict_write: bool = False,
+        side_effect: bool = False,
         **_unused: Any,
     ) -> Any:
-        """Generic call for spec-generated tools. Reads retry on 429/5xx/network errors; writes only on 429."""
+        """Generic call for spec-generated tools.
+
+        Reads retry on 429/5xx/network errors. A change (strict_write, side_effect, PUT/PATCH/DELETE) is sent once,
+        never retried and never redirected; when the outcome is unclear the error says so.
+        """
         if not path.startswith("/"):
             raise DNSFilterError(400, "Invalid path")
+        write = strict_write or side_effect or method in ("PUT", "PATCH", "DELETE")
         client = _get_http_client()
         url = f"{BASE_URL}{path}"
         hdrs = {**(headers or {}), "Authorization": self._api_key, "Accept": "application/json"}
@@ -130,25 +158,37 @@ class DNSFilterClient:
         for attempt in range(_MAX_RETRIES + 1):
             try:
                 resp = await client.request(
-                    method, url, headers=hdrs, params=clean_params,
+                    method, url, headers=hdrs, params=clean_params, follow_redirects=not write,
                     **({} if json_body is None else {"json": json_body}),
                 )
             except httpx.RequestError as e:
-                if method == "GET" and attempt < _MAX_RETRIES:
+                if write:
+                    raise _write_error(0, sent=not isinstance(e, _NOT_SENT)) from e
+                if attempt < _MAX_RETRIES:
                     await asyncio.sleep(min(2**attempt, _MAX_BACKOFF_SECONDS))
                     continue
                 raise DNSFilterError(0, f"{e or type(e).__name__} (url={url})") from e
-            if resp.status_code in _RETRYABLE_STATUS and attempt < _MAX_RETRIES and (
-                method == "GET" or resp.status_code == 429
-            ):
+            if not write and resp.status_code in _RETRYABLE_STATUS and attempt < _MAX_RETRIES:
                 await asyncio.sleep(_retry_delay(resp, attempt))
                 continue
+            if write and resp.status_code >= 300:
+                if resp.status_code >= 500 or resp.status_code == 408 or resp.status_code < 400:
+                    raise _write_error(resp.status_code, detail=_extract_error(resp))  # includes an unfollowed redirect
+                if resp.status_code == 429:
+                    raise DNSFilterError(429, _RATE_LIMITED, write=True, refused=True)
+                raise DNSFilterError(resp.status_code, _extract_error(resp), write=True, refused=True)
             if resp.status_code >= 400:
                 raise DNSFilterError(resp.status_code, _extract_error(resp))
-            if resp.status_code == 204 or not resp.content:
+            if resp.status_code == 204:
+                return {"no_content": True} if write else None  # tells an empty 204 (done) from an empty 200
+            if not resp.content:
+                if write:
+                    raise _write_error(resp.status_code, detail="the answer was empty")
                 return None
             try:
                 return resp.json()
             except ValueError:
+                if write:
+                    raise _write_error(resp.status_code, detail="the answer was not JSON")
                 return {"raw_response": resp.text}
         raise DNSFilterError(0, "request failed with no response")

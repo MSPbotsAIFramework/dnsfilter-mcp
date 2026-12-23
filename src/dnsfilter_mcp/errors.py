@@ -29,11 +29,19 @@ def classify(status_code: int) -> tuple[str, bool]:
 
 
 class DNSFilterError(Exception):
-    def __init__(self, status_code: int, message: str):
+    """``write`` marks a failed change: it is never reported as retryable, except a 429 (not carried out)."""
+
+    def __init__(self, status_code: int, message: str, *, write: bool = False, refused: bool | None = None):
         self.status_code = status_code
         self.message = message
+        self.write = write
+        # True when DNSFilter is known not to have changed anything (a refusal, or a request never sent)
+        self.refused = refused
         super().__init__(f"DNSFilter API error {status_code}: {message}")
 
+    @property
+    def retryable(self) -> bool:
+        return classify(self.status_code)[1] and (not self.write or self.status_code == 429)
+
     def to_envelope(self) -> str:
-        code, retryable = classify(self.status_code)
-        return error_envelope(code, self.message, retryable)
+        return error_envelope(classify(self.status_code)[0], self.message, self.retryable)

@@ -53,8 +53,8 @@ def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
     categories.register(mcp, client_factory)
     reports.register(mcp, client_factory)
 
-    from .tools import generated
+    from .tools import generated, generated_shape
 
-    generated.register(mcp, client_factory, check_grant=check_grant)
+    generated.register(mcp, client_factory, check_grant=check_grant, shape=generated_shape.shape)
 
     return mcp
