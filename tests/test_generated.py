@@ -312,3 +312,45 @@ async def test_default_registration_hides_gated_tools():
     G.register(app, FACTORY)  # no grant gate -> nothing generated is visible (reads included)
     names = set(await _names(app))
     assert names == set()
+
+
+def _first(cls, method):
+    return next(o for o in OPS if o["cls"] == cls and o["method"] == method and not any(p["loc"] == "path" for p in o["params"]))
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("cls,method", [("write", "POST"), ("high_risk", "POST"), ("write", "PATCH"), ("high_risk", "DELETE")])
+@pytest.mark.parametrize("status", [302, 500, 503, 429])
+async def test_a_change_is_sent_once_through_the_tool(cls, method, status):
+    op = _first(cls, method) if cls != "write" or method != "PATCH" else next(o for o in OPS if o["cls"] == "write" and o["method"] == "PATCH")
+    app = _app()
+    with respx.mock(assert_all_called=False) as mock:
+        route = mock.route(method=op["method"], path=_expected_path(op)).mock(
+            return_value=httpx.Response(status, headers={"location": "http://x/y"} if status == 302 else {}, content=b"oops"))
+        out = _text(await app.call_tool(op["name"], _args(op)))
+        assert len(route.calls) == 1
+    if status == 429:
+        assert '"retryable": true' in out or '"retryable":true' in out
+    else:
+        assert "may already have been carried out" in out and "true" not in out.split("retryable")[-1][:8]
+
+
+@pytest.mark.asyncio
+async def test_an_empty_answer_to_a_post_change_is_unknown():
+    op = _first("write", "POST")
+    app = _app()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.route(method="POST", path=_expected_path(op)).mock(return_value=httpx.Response(200, content=b""))
+        out = _text(await app.call_tool(op["name"], _args(op)))
+    assert '"ok": true' not in out and '"ok":true' not in out
+
+
+@pytest.mark.asyncio
+async def test_paged_reads_withhold_secrets():
+    op = next(o for o in OPS if o["cls"] == "read" and o["method"] == "GET" and any(p["py"] == "page" for p in o["params"]) and not any(p["loc"] == "path" for p in o["params"]))
+    app = _app()
+    with respx.mock(assert_all_called=False) as mock:
+        mock.route(method="GET", path=_expected_path(op)).mock(return_value=httpx.Response(
+            200, json={"data": [{"id": 1, "attributes": {"secret_key": "S3CRET", "token": "TOK", "uninstall_pin": "1234", "name": "n"}}]}))
+        out = _text(await app.call_tool(op["name"], _args(op)))
+    assert "S3CRET" not in out and "TOK" not in out and "1234" not in out and '"name":"n"' in out

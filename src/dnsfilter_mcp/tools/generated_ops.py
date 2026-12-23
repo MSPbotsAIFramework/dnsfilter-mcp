@@ -4,8 +4,11 @@ SPEC_VERSION = '2026-12-17'
 UNTESTED = True
 # Response keys never returned by restricted and changing tools. Secrets, signed download links and identity-provider ids.
 DROP_FIELDS = ('secret_key', 'token', 'payment_token', 'reset_password_url', 'entitlement_key', 'auth0_sub', 'url', 'doh_address',
-               'stripe_customer_id', 'stripe_id', 'uninstall_pin', 'pin', 'password', 'client_secret', 'api_key')
+               'stripe_customer_id', 'stripe_id', 'uninstall_pin', 'pin', 'password', 'client_secret', 'api_key', 'last_four')
 DROP_PATTERN = r'secret|token|passw|private_key|api_key|apikey|credential'
+# A change is sent once; an empty answer to it means the outcome is unknown.
+WRITE_KWARGS = {'strict_write': True}
+EMPTY_WRITE_UNKNOWN = True
 # What a changing or restricted tool does and whether it can be undone.
 EFFECTS = {'dnsfilter_v1_agent_local_users_index': "Returns the people who use protected computers (login names, display names). Returns people's "
                                          'data (names, emails, logins) or customer contact details.',
@@ -72,8 +75,8 @@ EFFECTS = {'dnsfilter_v1_agent_local_users_index': "Returns the people who use p
  'dnsfilter_v1_users_show': "Returns one user (name, email). Returns people's data (names, emails, logins) or customer contact details.",
  'dnsfilter_v2_agent_local_users_counts': 'Returns counts of the people who use protected computers.',
  'dnsfilter_v2_agent_local_users_csv_export_show': 'Shows the state of an agent local user export. The download link is never returned.',
- 'dnsfilter_v2_clientless_mobileconfig': "Downloads a signed configuration profile that holds the deployment's DoH address (anyone with it "
-                                         'uses that filtering). Returned as text, cut to the size limit.',
+ 'dnsfilter_v2_clientless_mobileconfig': "The profile text holds the deployment's DoH address (anyone with it uses that filtering) and is the only "
+                                         'tool that returns it. Read-only; nothing is changed. Returned whole as text, cut only at the size limit.',
  'dnsfilter_v2_cybersight_csv_exports_show': 'Shows the state of a CyberSight export. The download link is never returned.',
  'dnsfilter_v2_networks_csv_exports_show': 'Shows the state of a networks export. The download link is never returned.',
  'dnsfilter_v2_scheduled_reports_index': "Lists scheduled reports with recipient emails. Returns people's data (names, emails, logins) or "
@@ -849,15 +852,6 @@ OPS = [{'name': 'dnsfilter_v1_agent_local_user_bulk_deletes_create',
               'enum': None,
               'csv': False,
               'desc': 'id of the api key'},
-             {'py': 'last_four',
-              'wire': 'last_four',
-              'loc': 'query',
-              'req': False,
-              'type': 'string',
-              'item': None,
-              'enum': None,
-              'csv': False,
-              'desc': 'last four values of api key token'},
              {'py': 'name',
               'wire': 'name',
               'loc': 'query',
@@ -12257,7 +12251,8 @@ OPS = [{'name': 'dnsfilter_v1_agent_local_user_bulk_deletes_create',
   'method': 'GET',
   'path': '/v2/clientless/{id}/mobileconfig',
   'cls': 'restricted_read',
-  'summary': 'Configuration profile. Downloads a signed macOS/iOS configuration profile (.mobileconfig) for the deployment, ready to '
+  'summary': "Returns a password / secret in plain text: the deployment's DoH address, inside the profile. "
+             'Configuration profile. Downloads a signed macOS/iOS configuration profile (.mobileconfig) for the deployment, ready to '
              "upload to an MDM or double-click on a single Mac. It sets the device's DNS to the deployment's DoH address, installs the "
              "block page certificates (the current CA and DNSFilter Root CA G1), and excludes the site's local domains. Re-downloading "
              'returns a profile with the same identifiers, so installing it replaces the earlier one.',

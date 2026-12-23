@@ -5,6 +5,7 @@ import json
 
 import httpx
 import pytest
+from dnsfilter_mcp.tools import generated as G
 from starlette.testclient import TestClient
 
 from dnsfilter_mcp.__main__ import _build_http_app
@@ -17,8 +18,8 @@ OPEN = {explicit.HEADER: "1"}
 CREDS = {"X-Dnsfilter-Api-Key": "key"}
 
 
-def _ops(cls):
-    return [o["name"] for o in OPS if o["cls"] == cls]
+def _ops(cls=None):
+    return [o["name"] for o in OPS if (cls is None or o["cls"] == cls)]
 
 
 @pytest.fixture
@@ -58,11 +59,11 @@ def test_listed_only_with_the_header(rpc):
     before = tools(rpc("tools/list"))
     after = tools(rpc("tools/list", headers=OPEN))
     new = set(after) - set(before)
-    assert new == set(_ops("read")) and new
+    assert new == set(_ops()) and new
     assert all(after[n]["_meta"][explicit.MARK] is True for n in new)
     assert {n: after[n] for n in before} == before
     assert set(tools(rpc("tools/list"))) == set(before)
-    assert not set(before) & set(_ops("read"))  # no generated tool is visible without the header
+    assert not set(before) & set(_ops())  # no generated tool is visible without the header
     assert not rpc.sent
 
 
@@ -76,10 +77,24 @@ def test_a_generated_read_is_refused_without_the_header_and_runs_with_it(rpc):
     assert len(rpc.sent) <= 1
 
 
-@pytest.mark.parametrize("cls", ["write", "high_risk", "restricted_read"])
-def test_the_header_does_not_open_writes_or_sensitive_reads(rpc, cls):
+@pytest.mark.parametrize("cls", ["read", "restricted_read", "write", "high_risk"])
+def test_every_class_is_listed_with_the_header_and_hidden_without(rpc, cls):
     listed = tools(rpc("tools/list", headers=OPEN))
-    assert not set(_ops(cls)) & set(listed)
-    for name in _ops(cls):
-        assert rpc("tools/call", {"name": name, "arguments": {"confirm": True}}, OPEN)["isError"]
+    plain = tools(rpc("tools/list"))
+    assert set(_ops(cls)) <= set(listed) and not set(_ops(cls)) & set(plain)
+    assert all(listed[n]["_meta"][explicit.MARK] is True for n in _ops(cls))
+    for name in _ops(cls)[:5]:
+        refused = rpc("tools/call", {"name": name, "arguments": {}})
+        assert refused["isError"] and "Unknown tool" in refused["content"][0]["text"]
+    assert not rpc.sent
+
+
+def test_secret_returning_tool_is_listed_only_with_the_header(rpc):
+    name = "dnsfilter_v2_clientless_mobileconfig"
+    assert not G.NEVER_SERVED
+    assert name not in tools(rpc("tools/list"))
+    listed = tools(rpc("tools/list", headers=OPEN))
+    assert name in listed and listed[name]["_meta"][explicit.MARK] is True
+    assert listed[name]["description"].startswith("Returns a password / secret in plain text")
+    assert rpc("tools/call", {"name": name, "arguments": {"id": "1"}})["isError"]
     assert not rpc.sent

@@ -25,11 +25,10 @@ def create_mcp_server(settings: Settings, check_grant=None) -> FastMCP:
         name="dnsfilter-mcp",
         instructions=(
             "DNSFilter is a DNS-layer content-filtering and threat-protection "
-            "vendor. This server gives read-only visibility into a DNSFilter "
+            "vendor. This server gives visibility into a DNSFilter "
             "account's organizations, networks, filtering policies, the "
-            "content-category taxonomy, and traffic/threat reporting — it "
-            "never changes a customer's live filtering policy (no "
-            "write/config-push tools exist here by design). Typical flow: "
+            "content-category taxonomy, and traffic/threat reporting. "
+            "Typical flow: "
             "dnsfilter_list_organizations to find an organization, "
             "dnsfilter_list_networks (optionally scoped to it) to find a "
             "network and its policy_id, dnsfilter_get_policy to read that "

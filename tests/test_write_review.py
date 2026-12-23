@@ -17,7 +17,8 @@ def test_counts_and_flags():
     cls = [o["cls"] for o in OPS]
     assert cls.count("read") and cls.count("restricted_read") and cls.count("write") and cls.count("high_risk")
     assert ops.UNTESTED is True
-    assert G.SERVED == ("read",)  # not widened
+    assert G.SERVED == ("read", "restricted_read", "write", "high_risk")
+    assert not G.NEVER_SERVED
 
 
 def test_every_changing_or_restricted_tool_has_an_effect_text():
@@ -56,7 +57,7 @@ def test_request_bodies_are_json_bodies():
 def test_withheld_values_never_come_back():
     data = {"data": {"id": 1, "attributes": {"name": "n", "secret_key": "S3CRET", "token": "T", "doh_address": "x", "url": "https://dl", "auth0_sub": "a|1",
                                            "client_secret": "c", "stripe_customer_id": "cus_1", "entitlement_key": "e"}}}
-    text = G.render(data, True)
+    text = G.render(data, strict=True)
     for leaked in ("S3CRET", "https://dl", "a|1", "cus_1", "entitlement"):
         assert leaked not in text
     assert '"name":"n"' in text
@@ -121,3 +122,11 @@ def test_paging_says_how_to_fetch_the_next_page():
     cut = json.loads(generated_shape.shape(op, {"page": {"number": 1, "size": 80}}, _rows(80)))
     assert "cut to fit" in cut["paging"] and '"size": 25' in cut["paging"]
     assert generated_shape.shape(BY[("POST", "/v1/collections/search")], {}, _rows(3)) is None
+
+
+def test_the_profile_tool_is_the_only_one_that_returns_the_doh_address():
+    from dnsfilter_mcp.tools import generated_shape as S
+    op = next(o for o in OPS if o["name"] == "dnsfilter_v2_clientless_mobileconfig")
+    out = S.shape(op, {}, {"raw_response": "<plist>https://abc.doh.dnsfilter.com/dns-query" + "x" * 2000 + "</plist>"})
+    assert "abc.doh.dnsfilter.com" in out and "x" * 2000 in out
+    assert "doh.dnsfilter" not in G.render({"data": {"id": 1, "attributes": {"doh_address": "abc.doh.dnsfilter.com"}}}, strict=True)
